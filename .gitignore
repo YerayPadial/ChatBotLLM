@@ -1,1 +1,5 @@
+# Ignore the utils directory
 /utils
+
+# Ignore the virtual environment directory
+/venv
