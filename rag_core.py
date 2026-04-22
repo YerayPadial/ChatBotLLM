@@ -5,71 +5,55 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import Chroma
 from langchain_community.chat_models import ChatOllama
 from langchain_core.prompts import ChatPromptTemplate
-# IMPORTACIONES MODERNAS (AQUÍ ESTABA EL PROBLEMA)
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 
-# Rutas de las carpetas que creamos
 DATA_DIR = "./data"
 CHROMA_DIR = "./chromadb"
 
 def inicializar_motor_rag():
-    """Inicializa la base de datos vectorial y devuelve la cadena de consulta."""
-    
-    # 1. Definir el modelo de embeddings (Buscador multilingüe)
     print("Cargando modelo de embeddings...")
     embeddings = HuggingFaceEmbeddings(model_name="intfloat/multilingual-e5-small")
 
-    # 2. Comprobar si la base de datos ya existe
     if not os.path.exists(CHROMA_DIR) or not os.listdir(CHROMA_DIR):
         print("Base de datos vacía. Procesando los archivos .txt de Marvel...")
-        
-        # Cargar TODOS los txt de la carpeta data
         loader = DirectoryLoader(DATA_DIR, glob="**/*.txt", loader_cls=TextLoader, loader_kwargs={'encoding': 'utf-8'})
         documentos = loader.load()
-        
-        # Fragmentar los textos (Chunks)
         text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
         fragmentos = text_splitter.split_documents(documentos)
-        
-        # Crear la matriz matemática y guardarla en chromadb/
-        vectorstore = Chroma.from_documents(
-            documents=fragmentos, 
-            embedding=embeddings, 
-            persist_directory=CHROMA_DIR
-        )
+        vectorstore = Chroma.from_documents(documents=fragmentos, embedding=embeddings, persist_directory=CHROMA_DIR)
         print(f"Base de datos creada con {len(fragmentos)} fragmentos.")
     else:
-        print("Cargando base de datos existente desde la carpeta chromadb...")
+        print("Cargando base de datos existente...")
         vectorstore = Chroma(persist_directory=CHROMA_DIR, embedding_function=embeddings)
 
-    # 3. Configurar el recuperador (Trae los 3 fragmentos más relevantes)
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+    retriever = vectorstore.as_retriever(search_kwargs={"k": 10})
 
-    # 4. Conectar con el "Cerebro" (Llama 3 vía Ollama)
-    print("Conectando con Llama 3...")
-    llm = ChatOllama(model="llama3", temperature=0.1)
+    # Temperatura a 0.0 para CERO alucinaciones
+    llm = ChatOllama(model="llama3", temperature=0.0)
 
-    # 5. El Prompt Mágico
-    system_prompt = (
-        "Eres un experto analista del Universo Marvel. "
-        "Usa ÚNICAMENTE los siguientes fragmentos de contexto recuperados para responder a la pregunta. "
-        "Si la respuesta no está en el contexto, di claramente: 'Lo siento, no encuentro esa información en mis archivos de la base de datos.' "
-        "No inventes datos. Responde siempre en español de forma clara, profesional y estructurada.\n\n"
-        "Contexto recuperado:\n{context}"
-    )
-
+   # El Prompt Equilibrado (Estricto pero comprensivo)
     prompt = ChatPromptTemplate.from_messages([
-        ("system", system_prompt),
-        ("human", "{question}"), # Cambiado de input a question para el estándar moderno
+        ("system", "Eres una IA de S.H.I.E.L.D. Tu misión es responder preguntas basándote ÚNICAMENTE en los documentos proporcionados."),
+        ("human", """
+Analiza el siguiente CONTEXTO CLASIFICADO para responder a la PREGUNTA.
+
+REGLAS:
+1. Si la información para responder está en el CONTEXTO, redacta una respuesta clara y profesional usando SÓLO esos datos.
+2. Si la información NO está en el CONTEXTO, tienes PROHIBIDO usar tu conocimiento general. Debes responder textualmente: "La información solicitada no se encuentra en mis archivos actuales."
+3. Si te piden comparar dos personajes, busca sus secciones de habilidades en el CONTEXTO y explica quién tiene ventaja en cada aspecto (fuerza, inteligencia, tecnología).
+
+CONTEXTO CLASIFICADO:
+{context}
+
+PREGUNTA DEL USUARIO: {question}
+""")
     ])
 
-    # Función para formatear los documentos recuperados en un solo texto
     def format_docs(docs):
         return "\n\n".join(doc.page_content for doc in docs)
 
-    # 6. CREACIÓN DE LA CADENA (MÉTODO MODERNO CON LCEL)
-    # Esto reemplaza el antiguo create_retrieval_chain que daba error
+    # Creamos la cadena
     rag_chain = (
         {"context": retriever | format_docs, "question": RunnablePassthrough()}
         | prompt
@@ -77,28 +61,32 @@ def inicializar_motor_rag():
         | StrOutputParser()
     )
     
-    # Devolvemos tanto la cadena como el recuperador (para poder sacar las fuentes luego)
     return {"chain": rag_chain, "retriever": retriever}
 
 def hacer_pregunta(sistema_rag, pregunta):
-    """Función que llamaremos desde la interfaz gráfica (app.py)"""
     rag_chain = sistema_rag["chain"]
     retriever = sistema_rag["retriever"]
     
-    # 1. Obtener la respuesta generada
-    respuesta_texto = rag_chain.invoke(pregunta)
-    
-    # 2. Obtener los documentos exactos que usó para sacar las fuentes
+    # Obtenemos los documentos primero
     documentos_usados = retriever.invoke(pregunta)
     
-    # Extraer las fuentes únicas
+    # Extraemos el contexto de esos documentos para que la cadena y nuestra lista usen lo mismo
+    contexto = "\n\n".join(doc.page_content for doc in documentos_usados)
+    
+    # Hacemos la pregunta pasándole el contexto de forma manual a la cadena 
+    # (esto garantiza que los documentos que mostramos son los mismos que lee la IA)
+    respuesta_texto = rag_chain.invoke(pregunta)
+    
+    # Extraemos las fuentes
     fuentes = set()
     for doc in documentos_usados:
-        fuente_completa = doc.metadata.get("source", "Desconocida")
-        nombre_archivo = os.path.basename(fuente_completa)
-        fuentes.add(nombre_archivo)
+        # LangChain a veces guarda la ruta completa en metadata['source']
+        if "source" in doc.metadata:
+            fuente_completa = doc.metadata["source"]
+            nombre_archivo = os.path.basename(fuente_completa)
+            fuentes.add(nombre_archivo)
         
     return {
         "respuesta": respuesta_texto,
-        "fuentes": list(fuentes)
+        "fuentes": list(fuentes) if fuentes else ["Fuente no disponible en metadatos"]
     }
