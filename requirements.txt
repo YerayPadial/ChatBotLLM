@@ -1,0 +1,11 @@
+langchain
+langchain-community
+langchain-huggingface
+langchain-text-splitters
+chromadb
+pypdf
+sentence-transformers
+requests
+beautifulsoup4
+streamlit
+torchvision
