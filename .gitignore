@@ -7,3 +7,4 @@
 # Ignore the chromadb and __pycache__ directories
 /chromadb
 /__pycache__
+historial_chat.json

@@ -163,9 +163,12 @@ with st.spinner("Desencriptando red neuronal..."):
 if "mensajes" not in st.session_state:
     st.session_state.mensajes = cargar_historial()
 
+# Diccionario para los emojis
+AVATARES = {"user": "🕵️‍♂️", "assistant": "🦅"}
+
 # Mostrar los mensajes anteriores
 for mensaje in st.session_state.mensajes:
-    with st.chat_message(mensaje["role"]):
+    with st.chat_message(mensaje["role"], avatar=AVATARES.get(mensaje["role"])):
         st.markdown(mensaje["content"], unsafe_allow_html=True)
 
 # Entrada del usuario
@@ -192,12 +195,9 @@ if pregunta_usuario:
             fuentes_html = ""
             if fuentes and fuentes[0] != "Fuente no disponible en metadatos":
                 lista_fuentes = "<br>".join([f"🔒 <code>{f}</code>" for f in fuentes])
-                fuentes_html = f"""
-                <div class='fuentes-shield'>
-                    <span class='fuentes-titulo'>ARCHIVOS DESENCRIPTADOS:</span>
-                    {lista_fuentes}
-                </div>
-                """
+                
+                fuentes_html = f"<div class='fuentes-shield'><span class='fuentes-titulo'>ARCHIVOS DESENCRIPTADOS:</span><br>{lista_fuentes}</div>"
+                
             # Combino la respuesta con las fuentes 
             respuesta_completa = f"{respuesta_texto}\n\n{fuentes_html}"
             st.markdown(respuesta_completa, unsafe_allow_html=True)
